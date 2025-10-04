@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <link rel="apple-touch-icon" type="image/png"
+    href="https://cpwebassets.codepen.io/assets/favicon/apple-touch-icon-5ae1a0698dcc2402e9712f7d01ed509a57814f994c660df9f7a952f3060705ee.png" />
+  <meta name="apple-mobile-web-app-title" content="CodePen">
+  <link rel="shortcut icon" type="image/x-icon"
+    href="https://cpwebassets.codepen.io/assets/favicon/favicon-aec34940fbc1a6e787974dcd360f2c6b63348d4b1f4e06c77743096d55480f33.ico" />
+  <link rel="mask-icon" type="image/x-icon"
+    href="https://cpwebassets.codepen.io/assets/favicon/logo-pin-b4b4269c16397ad2f0f7a01bcdf513a1994f4c94b8af2f191c09eb0d601762b1.svg"
+    color="#111" />
+  <script
+    src="https://cpwebassets.codepen.io/assets/common/stopExecutionOnTimeout-2c7831bb44f98c1391d6a4ffda0e1fd302503391ca806e7fcc7b9b87197aec26.js"></script>
+  <title>Weather Agent</title>
+  <link rel="canonical" href="https://codepen.io/mubangadv/pen/rXrOQa">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/normalize/5.0.0/normalize.min.css">
+  <link rel='stylesheet' href='https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.9.0/css/all.min.css'>
+  <style>
+    body { font-family: Arial, sans-serif; background: #0f172a; color: #e2e8f0; }
+    .center { display: flex; align-items: center; justify-content: center; height: 100vh; }
+    .chat { width: 100%; max-width: 720px; background: #111827; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.4); }
+    .contact.bar { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; background: #1f2937; border-bottom: 1px solid #374151; }
+    .name { font-weight: 600; }
+    .messages { height: 460px; overflow-y: auto; padding: 16px; }
+    .message { padding: 10px 12px; border-radius: 8px; margin: 8px 0; max-width: 85%; line-height: 1.45; }
+    .message.chatbot { background: #0ea5e9; color: #0b1220; }
+    .message.user { background: #374151; color: #e5e7eb; margin-left: auto; }
+    .input { display: flex; gap: 8px; padding: 12px; background: #1f2937; border-top: 1px solid #374151; }
+    .input input { flex: 1; padding: 10px 12px; border-radius: 8px; border: 1px solid #374151; background: #0b1220; color: #e5e7eb; }
+    .sendButton { background: #22c55e; border: none; color: #052e16; padding: 0 16px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    .sendButton:disabled { opacity: 0.6; cursor: not-allowed; }
+  </style>
+  <script>
+    window.console = window.console || function (t) { };
+  </script>
+</head>
+
+<body translate="no">
+  <div class="center">
+    <div class="chat">
+      <!-- Contact bar -->
+      <div class="contact bar">
+        <div class="pic chatbot"></div>
+        <div class="name">Weather Agent</div>
+      </div>
+
+      <!-- Messages container -->
+      <div class="messages" id="chat"></div>
+
+      <!-- Input area -->
+      <div class="input" id="textInput">
+        <input id="messageInput" placeholder="Type your message here" type="text" onkeydown="handleKeyPress(event)" />
+        <button id="sendButton" class="fas sendButton" onclick="sendMessage()">Send</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const chat = document.getElementById('chat');
+    const input = document.getElementById('messageInput');
+    const sendBtn = document.getElementById('sendButton');
+
+    function scrollToBottom() {
+      chat.scrollTop = chat.scrollHeight - chat.clientHeight;
+    }
+
+    function appendMessage(text, role) {
+      const messageDiv = document.createElement('div');
+      messageDiv.className = `message ${role}`;
+      messageDiv.innerHTML = text;
+      chat.appendChild(messageDiv);
+      scrollToBottom();
+      return messageDiv;
+    }
+
+    // Show initial greeting
+    appendMessage('Chào bạn! Hãy nhập địa điểm để xem thời tiết.', 'chatbot');
+
+    async function sendMessage() {
+      const text = input.value.trim();
+      if (!text) return;
+      
+      input.value = '';
+      appendMessage(text, 'user');
+      sendBtn.disabled = true;
+
+      try {
+        const response = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: text })
+        });
+        
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
+        }
+
+        // Create bot message div for streaming (NDJSON over fetch)
+        let messageDiv = appendMessage('', 'chatbot');
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split('\n');
+          buffer = parts.pop() || '';
+
+          for (const part of parts) {
+            const line = part.trim();
+            if (!line) continue;
+            try {
+              const item = JSON.parse(line);
+              if (item.type === 'message') {
+                messageDiv.innerHTML += item.content.replace(/\n/g, '<br>');
+              } else if (item.type === 'tool_call') {
+                const tool = item.tool_name || 'tool';
+                const loc = (item.args && item.args.location) ? item.args.location : '';
+                messageDiv.innerHTML += `🔍 ${tool} → ${loc}<br><br>`;
+              } else if (item.type === 'error') {
+                messageDiv.innerHTML += `<br>Error: ${item.content}`;
+              }
+              scrollToBottom();
+            } catch (_) {
+              // Skip invalid lines
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Error in streaming response:', error);
+        appendMessage('Sorry, something went wrong.', 'chatbot');
+      } finally {
+        sendBtn.disabled = false;
+        input.focus();
+      }
+    }
+
+    function handleKeyPress(event) {
+      if (event.key === 'Enter') {
+        sendMessage();
+      }
+    }
+  </script>
+</body>
+
+</html>
